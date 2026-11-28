@@ -1,0 +1,53 @@
+<svg viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="fuji-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.32" />
+      <stop offset="55%" stop-color="#8B5CF6" stop-opacity="0.16" />
+      <stop offset="82%" stop-color="#EC4899" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="fuji-star-main" x1="68" y1="68" x2="444" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="35%" stop-color="#7C3AED" />
+      <stop offset="68%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#EC4899" />
+    </linearGradient>
+    <linearGradient id="fuji-star-sheen" x1="420" y1="90" x2="120" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.72" />
+      <stop offset="48%" stop-color="#818CF8" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#F472B6" stop-opacity="0.55" />
+    </linearGradient>
+    <linearGradient id="fuji-spark-accent" x1="364" y1="86" x2="424" y2="146" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle luminous aura (transparent outer edge) -->
+  <circle cx="256" cy="256" r="238" fill="url(#fuji-aura)" />
+
+  <!-- Primary rounded geometric 4-point AI star -->
+  <path
+    d="M236 68 C244 40 268 40 276 68 C295 145 367 217 444 236 C472 244 472 268 444 276 C367 295 295 367 276 444 C268 472 244 472 236 444 C217 367 145 295 68 276 C40 268 40 244 68 236 C145 217 217 145 236 68 Z"
+    fill="url(#fuji-star-main)"
+  />
+
+  <!-- Soft geometric luminous sheen overlay -->
+  <path
+    d="M236 68 C244 40 268 40 276 68 C295 145 367 217 444 236 C472 244 472 268 444 276 C367 295 295 367 276 444 C268 472 244 472 236 444 C217 367 145 295 68 276 C40 268 40 244 68 236 C145 217 217 145 236 68 Z"
+    fill="url(#fuji-star-sheen)"
+  />
+
+  <!-- Inner luminous precision AI core -->
+  <path
+    d="M250 154 C253 142 259 142 262 154 C272 204 308 240 358 250 C370 253 370 259 358 262 C308 272 272 308 262 358 C259 370 253 370 250 358 C240 308 204 272 154 262 C142 259 142 253 154 250 C204 240 240 204 250 154 Z"
+    fill="#FFFFFF"
+    fill-opacity="0.94"
+  />
+
+  <!-- Secondary precision micro-sparkle -->
+  <path
+    d="M391 84 C393 77 397 77 399 84 C403 102 414 113 432 117 C439 119 439 123 432 125 C414 129 403 140 399 158 C397 165 393 165 391 158 C387 140 376 129 358 125 C351 123 351 119 358 117 C376 113 387 102 391 84 Z"
+    fill="url(#fuji-spark-accent)"
+  />
+</svg>

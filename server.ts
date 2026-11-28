@@ -21,7 +21,7 @@ import {
 } from './server/securityUtils';
 import { isQuotaExhaustedError, isTransientError, withRetry } from './src/utils/retry';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const BOOT_TIME = Date.now();
 const PRIMARY_ADMIN_EMAIL = 'pbae2445@gmail.com';
 // Layanan berbayar & billing dinonaktifkan sementara (tanpa menghapus kode; ubah ke true saat siap diaktifkan)

@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fuji-ai",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-29",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fuji-ai-db",
+      "database_id": "8c56cc2a-3b65-4e79-8315-361e374e55ab"
+    }
+  ]
+}

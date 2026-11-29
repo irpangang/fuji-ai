@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+
+# Local backups
+*.backup
+*.backup-*

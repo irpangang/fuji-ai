@@ -154,20 +154,32 @@ function MainApp() {
   }, [firebaseUser?.uid, firebaseUser?.emailVerified, verificationVersion]);
 
   const handleRefreshVerification = async () => {
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
+    const current = auth.currentUser;
+    if (!current) throw new Error('Sesi login tidak ditemukan. Silakan login kembali.');
+
+    await current.reload();
+
     const refreshed = auth.currentUser;
-    if (refreshed.emailVerified) {
-      await refreshed.getIdToken(true);
+    if (!refreshed) throw new Error('Sesi Firebase tidak ditemukan.');
+
+    if (!refreshed.email) {
+      throw new Error('Alamat email tidak ditemukan pada akun Firebase.');
     }
+
     setFirebaseUser(refreshed);
     setVerificationVersion((v) => v + 1);
-    if (refreshed.emailVerified) {
-      await ensureUserProfile(refreshed);
-      const access = await resolveAdminAccess(refreshed);
-      setIsAdmin(access.isAdmin);
-      setAdminRole(access.role);
+
+    if (!refreshed.emailVerified) {
+      throw new Error('Email belum terverifikasi. Periksa tautan verifikasi Gmail.');
     }
+
+    await refreshed.getIdToken(true);
+    await ensureUserProfile(refreshed);
+
+    const access = await resolveAdminAccess(refreshed);
+    setIsAdmin(access.isAdmin);
+    setAdminRole(access.role);
+    setGlobalError(null);
   };
 
   if (!authReady) {

@@ -128,7 +128,18 @@ export function AuthView({ unverifiedUser, onRefreshVerification, onOpenHelp }: 
             <button
               type="button"
               disabled={loading}
-              onClick={onRefreshVerification}
+              onClick={async () => {
+                setError(null);
+                setNotice(null);
+                setLoading(true);
+                try {
+                  await onRefreshVerification();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Gagal memeriksa verifikasi Firebase.');
+                } finally {
+                  setLoading(false);
+                }
+              }}
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-medium transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />

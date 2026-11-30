@@ -468,29 +468,6 @@ export function ChatWorkspace({
       );
       return;
     }
-    if (userProfile.dailyUsed >= userProfile.dailyLimit) {
-      setChatError(
-        captureAndLogError('Kuota harian Anda telah habis. Silakan upgrade paket pada menu Dashboard.', {
-          source: 'ChatWorkspace.dailyQuota',
-          category: 'CLIENT_ERROR',
-          httpStatus: 429,
-          code: 'USER_DAILY_QUOTA',
-        })
-      );
-      return;
-    }
-    if (userProfile.monthlyUsed >= userProfile.monthlyLimit) {
-      setChatError(
-        captureAndLogError('Kuota bulanan Anda telah habis.', {
-          source: 'ChatWorkspace.monthlyQuota',
-          category: 'CLIENT_ERROR',
-          httpStatus: 429,
-          code: 'USER_DAILY_QUOTA',
-        })
-      );
-      return;
-    }
-
     const effectiveModel = resolveEnabledTextModel(selectedModel);
     if (effectiveModel !== selectedModel) {
       setSelectedModel(effectiveModel);
@@ -612,6 +589,7 @@ export function ChatWorkspace({
           signal: controller.signal,
           body: JSON.stringify({
             requestId: crypto.randomUUID(),
+            conversationId: saveHistory ? convId : undefined,
             model: effectiveModel,
             message: textToSend,
             systemInstruction,

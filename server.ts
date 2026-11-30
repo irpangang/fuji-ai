@@ -7,9 +7,9 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { initializeApp, getApps, getApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
-  DailyQuotaTracker,
   RequestIdempotencyCache,
   SlidingWindowRateLimiter,
   buildGeminiAttachmentPart,
@@ -94,6 +94,100 @@ if (firebaseProjectId) {
   }
 }
 
+const adminDb = firebaseProjectId
+  ? getFirestore(
+      getApp(),
+      'ai-studio-min-f4f10fd2-f666-4e9a-8388-3961acfe67db'
+    )
+  : null;
+
+
+type QuotaReservation = {
+  allowed: boolean;
+  reason?: 'DATABASE_UNAVAILABLE' | 'PROFILE_NOT_FOUND' | 'ACCOUNT_BLOCKED' | 'DAILY_LIMIT' | 'MONTHLY_LIMIT';
+  uid: string;
+  dayKey: string;
+  monthKey: string;
+  dailyUsed: number;
+  monthlyUsed: number;
+  dailyLimit: number;
+  monthlyLimit: number;
+};
+
+async function reserveFirestoreQuota(uid: string): Promise<QuotaReservation> {
+  const jakartaParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+
+  const dateParts = Object.fromEntries(
+    jakartaParts.map((part) => [part.type, part.value])
+  );
+  const dayKey = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+  const monthKey = `${dateParts.year}-${dateParts.month}`;
+
+  if (!adminDb) {
+    return { allowed: false, reason: 'DATABASE_UNAVAILABLE', uid, dayKey, monthKey, dailyUsed: 0, monthlyUsed: 0, dailyLimit: 0, monthlyLimit: 0 };
+  }
+
+  return adminDb.runTransaction(async (tx) => {
+    const ref = adminDb!.collection('users').doc(uid);
+    const snap = await tx.get(ref);
+
+    if (!snap.exists) {
+      return { allowed: false, reason: 'PROFILE_NOT_FOUND', uid, dayKey, monthKey, dailyUsed: 0, monthlyUsed: 0, dailyLimit: 0, monthlyLimit: 0 };
+    }
+
+    const data = snap.data()!;
+    const dailyLimit = Number.isInteger(data.dailyLimit) ? data.dailyLimit : 0;
+    const monthlyLimit = Number.isInteger(data.monthlyLimit) ? data.monthlyLimit : 0;
+    const dailyUsed = data.dailyUsageDate === dayKey ? Math.max(0, Number(data.dailyUsed) || 0) : 0;
+    const monthlyUsed = data.monthlyUsageMonth === monthKey ? Math.max(0, Number(data.monthlyUsed) || 0) : 0;
+
+    const base = { uid, dayKey, monthKey, dailyUsed, monthlyUsed, dailyLimit, monthlyLimit };
+
+    if (data.status === 'blocked') return { ...base, allowed: false, reason: 'ACCOUNT_BLOCKED' as const };
+    if (dailyLimit <= 0 || dailyUsed >= dailyLimit) return { ...base, allowed: false, reason: 'DAILY_LIMIT' as const };
+    if (monthlyLimit <= 0 || monthlyUsed >= monthlyLimit) return { ...base, allowed: false, reason: 'MONTHLY_LIMIT' as const };
+
+    tx.update(ref, {
+      dailyUsed: dailyUsed + 1,
+      monthlyUsed: monthlyUsed + 1,
+      dailyUsageDate: dayKey,
+      monthlyUsageMonth: monthKey,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return { ...base, allowed: true, dailyUsed: dailyUsed + 1, monthlyUsed: monthlyUsed + 1 };
+  });
+}
+
+async function refundFirestoreQuota(reservation: QuotaReservation): Promise<void> {
+  if (!adminDb || !reservation.allowed) return;
+
+  await adminDb.runTransaction(async (tx) => {
+    const ref = adminDb!.collection('users').doc(reservation.uid);
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+
+    const data = snap.data()!;
+    const updates: Record<string, unknown> = {
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    if (data.dailyUsageDate === reservation.dayKey) {
+      updates.dailyUsed = Math.max(0, (Number(data.dailyUsed) || 0) - 1);
+    }
+    if (data.monthlyUsageMonth === reservation.monthKey) {
+      updates.monthlyUsed = Math.max(0, (Number(data.monthlyUsed) || 0) - 1);
+    }
+
+    tx.update(ref, updates);
+  });
+}
+
 // Initialize Gemini SDK server-side
 function getGeminiClient(apiVersion?: string): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -143,7 +237,6 @@ function recordServerError(route: string, message: string, uid?: string) {
 
 // Sliding-window Rate Limiter, Quota Tracker & Idempotency Cache
 const rateLimiter = new SlidingWindowRateLimiter();
-const quotaTracker = new DailyQuotaTracker();
 const aiRequestIdCache = new RequestIdempotencyCache();
 
 interface AuthenticatedRequest extends Request {
@@ -233,6 +326,7 @@ const attachmentSchema = z.object({
 
 const chatStreamSchema = z.object({
   requestId: z.string().max(128).optional(),
+  conversationId: z.string().min(1).max(128).optional(),
   model: z.string().min(1).max(64).default('gemini-4-hydrogen'),
   message: z.string().max(50_000),
   systemInstruction: z.string().max(4000).optional(),
@@ -253,6 +347,7 @@ const chatStreamSchema = z.object({
 
 const documentAnalyzeSchema = z.object({
   requestId: z.string().max(128).optional(),
+  conversationId: z.string().min(1).max(128).optional(),
   prompt: z.string().min(1).max(10_000),
   fileName: z.string().min(1).max(255),
   mimeType: z.string().min(1).max(120),
@@ -263,6 +358,7 @@ const documentAnalyzeSchema = z.object({
 
 const transcribeSchema = z.object({
   requestId: z.string().max(128).optional(),
+  conversationId: z.string().min(1).max(128).optional(),
   mimeType: z.string().min(1).max(120),
   dataBase64: z.string().min(1).max(29_000_000),
   languageHint: z.string().max(64).optional(),
@@ -271,6 +367,7 @@ const transcribeSchema = z.object({
 
 const ttsSchema = z.object({
   requestId: z.string().max(128).optional(),
+  conversationId: z.string().min(1).max(128).optional(),
   text: z.string().min(1).max(8000),
   voiceName: z.enum(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']).optional().default('Kore'),
   style: z.string().max(200).optional(),
@@ -467,11 +564,23 @@ async function startServer() {
       return;
     }
 
-    const quota = quotaTracker.tryConsume(uid, dailyLimit);
-    if (!quota.allowed) {
-      res.status(429).json({
-        errorCode: 'USER_DAILY_QUOTA',
-        error: 'Kuota harian Anda telah habis. Upgrade paket atau tunggu reset harian.',
+    const quotaReservation = await reserveFirestoreQuota(uid);
+    if (!quotaReservation.allowed) {
+      const reason = quotaReservation.reason;
+      const status = reason === 'DATABASE_UNAVAILABLE' ? 503
+        : reason === 'ACCOUNT_BLOCKED' || reason === 'PROFILE_NOT_FOUND' ? 403
+        : 429;
+      res.status(status).json({
+        errorCode: reason || 'QUOTA_CHECK_FAILED',
+        error: reason === 'DATABASE_UNAVAILABLE'
+          ? 'Layanan kuota sedang tidak tersedia. Coba lagi nanti.'
+          : reason === 'PROFILE_NOT_FOUND'
+          ? 'Profil pengguna tidak ditemukan.'
+          : reason === 'ACCOUNT_BLOCKED'
+          ? 'Akun Anda sedang diblokir.'
+          : reason === 'MONTHLY_LIMIT'
+          ? 'Kuota bulanan Anda telah habis.'
+          : 'Kuota harian Anda telah habis. Upgrade paket atau tunggu reset harian.',
       });
       return;
     }
@@ -627,7 +736,7 @@ async function startServer() {
               outputTokens,
               totalTokens,
               latencyMs,
-              serverDailyUsed: quota.used,
+              serverDailyUsed: quotaReservation.dailyUsed,
               usedModel: activeModel,
               fallbackFrom: activeModel !== model ? model : undefined,
             },
@@ -637,7 +746,7 @@ async function startServer() {
       }
     } catch (err) {
       if (emittedChunkCount === 0) {
-        quotaTracker.refund(uid);
+        await refundFirestoreQuota(quotaReservation);
       }
       const parsedErr = parseGeminiErrorInfo(err, activeModel);
       if (parsedErr.isQuotaExceeded) {
@@ -683,9 +792,24 @@ async function startServer() {
       return;
     }
 
-    const quota = quotaTracker.tryConsume(uid, dailyLimit);
-    if (!quota.allowed) {
-      res.status(429).json({ error: 'Kuota harian Anda telah habis.' });
+    const quotaReservation = await reserveFirestoreQuota(uid);
+    if (!quotaReservation.allowed) {
+      const reason = quotaReservation.reason;
+      const status = reason === 'DATABASE_UNAVAILABLE' ? 503
+        : reason === 'ACCOUNT_BLOCKED' || reason === 'PROFILE_NOT_FOUND' ? 403
+        : 429;
+      res.status(status).json({
+        errorCode: reason || 'QUOTA_CHECK_FAILED',
+        error: reason === 'DATABASE_UNAVAILABLE'
+          ? 'Layanan kuota sedang tidak tersedia. Coba lagi nanti.'
+          : reason === 'PROFILE_NOT_FOUND'
+          ? 'Profil pengguna tidak ditemukan.'
+          : reason === 'ACCOUNT_BLOCKED'
+          ? 'Akun Anda sedang diblokir.'
+          : reason === 'MONTHLY_LIMIT'
+          ? 'Kuota bulanan Anda telah habis.'
+          : 'Kuota harian Anda telah habis.',
+      });
       return;
     }
 
@@ -785,7 +909,7 @@ async function startServer() {
         });
       }
     } catch (err) {
-      quotaTracker.refund(uid);
+      await refundFirestoreQuota(quotaReservation);
       const parsedErr = parseGeminiErrorInfo(err, activeModel);
       if (parsedErr.isQuotaExceeded) {
         console.warn('[/api/ai/analyze-document] Quota/Rate Limit:', parsedErr.message);
@@ -820,9 +944,24 @@ async function startServer() {
       return;
     }
 
-    const quota = quotaTracker.tryConsume(uid, dailyLimit);
-    if (!quota.allowed) {
-      res.status(429).json({ error: 'Kuota harian Anda telah habis.' });
+    const quotaReservation = await reserveFirestoreQuota(uid);
+    if (!quotaReservation.allowed) {
+      const reason = quotaReservation.reason;
+      const status = reason === 'DATABASE_UNAVAILABLE' ? 503
+        : reason === 'ACCOUNT_BLOCKED' || reason === 'PROFILE_NOT_FOUND' ? 403
+        : 429;
+      res.status(status).json({
+        errorCode: reason || 'QUOTA_CHECK_FAILED',
+        error: reason === 'DATABASE_UNAVAILABLE'
+          ? 'Layanan kuota sedang tidak tersedia. Coba lagi nanti.'
+          : reason === 'PROFILE_NOT_FOUND'
+          ? 'Profil pengguna tidak ditemukan.'
+          : reason === 'ACCOUNT_BLOCKED'
+          ? 'Akun Anda sedang diblokir.'
+          : reason === 'MONTHLY_LIMIT'
+          ? 'Kuota bulanan Anda telah habis.'
+          : 'Kuota harian Anda telah habis.',
+      });
       return;
     }
 
@@ -889,7 +1028,7 @@ async function startServer() {
         },
       });
     } catch (err) {
-      quotaTracker.refund(uid);
+      await refundFirestoreQuota(quotaReservation);
       const parsedErr = parseGeminiErrorInfo(err, activeModel);
       if (parsedErr.isQuotaExceeded) {
         console.warn('[/api/ai/transcribe] Quota/Rate Limit:', parsedErr.message);
@@ -924,9 +1063,24 @@ async function startServer() {
       return;
     }
 
-    const quota = quotaTracker.tryConsume(uid, dailyLimit);
-    if (!quota.allowed) {
-      res.status(429).json({ error: 'Kuota harian Anda telah habis.' });
+    const quotaReservation = await reserveFirestoreQuota(uid);
+    if (!quotaReservation.allowed) {
+      const reason = quotaReservation.reason;
+      const status = reason === 'DATABASE_UNAVAILABLE' ? 503
+        : reason === 'ACCOUNT_BLOCKED' || reason === 'PROFILE_NOT_FOUND' ? 403
+        : 429;
+      res.status(status).json({
+        errorCode: reason || 'QUOTA_CHECK_FAILED',
+        error: reason === 'DATABASE_UNAVAILABLE'
+          ? 'Layanan kuota sedang tidak tersedia. Coba lagi nanti.'
+          : reason === 'PROFILE_NOT_FOUND'
+          ? 'Profil pengguna tidak ditemukan.'
+          : reason === 'ACCOUNT_BLOCKED'
+          ? 'Akun Anda sedang diblokir.'
+          : reason === 'MONTHLY_LIMIT'
+          ? 'Kuota bulanan Anda telah habis.'
+          : 'Kuota harian Anda telah habis.',
+      });
       return;
     }
 
@@ -937,6 +1091,7 @@ async function startServer() {
       const ai = getGeminiClient('v1beta');
       const cleanedText = stripMarkdownForSpeech(text).slice(0, 4000);
       if (!cleanedText) {
+        await refundFirestoreQuota(quotaReservation);
         res.status(400).json({ error: 'Teks TTS kosong setelah dibersihkan.' });
         return;
       }
@@ -1020,7 +1175,7 @@ async function startServer() {
         },
       });
     } catch (err) {
-      quotaTracker.refund(uid);
+      await refundFirestoreQuota(quotaReservation);
       const parsedErr = parseGeminiErrorInfo(err, expressive ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts');
       if (parsedErr.isQuotaExceeded) {
         console.warn('[/api/ai/tts] Quota/Rate Limit:', parsedErr.message);

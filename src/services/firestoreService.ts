@@ -4,7 +4,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -442,30 +441,6 @@ export async function recordUsageAndIncrementQuota(params: {
       createdAt: serverTimestamp(),
     });
 
-    const nextDaily = params.userProfile.dailyUsed + 1;
-
-    await updateDoc(doc(db, 'users', params.userProfile.uid), {
-      dailyUsed: increment(1),
-      monthlyUsed: increment(1),
-      updatedAt: serverTimestamp(),
-    });
-
-    // Trigger quota alert notification at 80% or 100%
-    if (
-      params.userProfile.dailyLimit > 0 &&
-      (nextDaily === Math.floor(params.userProfile.dailyLimit * 0.8) ||
-        nextDaily >= params.userProfile.dailyLimit)
-    ) {
-      const notifId = makeId('notif');
-      await setDoc(doc(db, 'notifications', notifId), {
-        userId: params.userProfile.uid,
-        category: 'quota',
-        title: nextDaily >= params.userProfile.dailyLimit ? 'Kuota Harian Habis' : 'Peringatan Kuota 80%',
-        message: `Penggunaan harian Anda saat ini ${nextDaily} dari ${params.userProfile.dailyLimit} permintaan.`,
-        read: false,
-        createdAt: serverTimestamp(),
-      });
-    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `usage/${usageId}`);
   }

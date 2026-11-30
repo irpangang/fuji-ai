@@ -46,11 +46,14 @@ service cloud.firestore {
       );
     }
 
+    function isModerator() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'moderator';
+    }
+
     function isAdmin() {
-      return isPrimaryAdmin() || (
-        isVerified() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSuperAdmin();
     }
 
     function isValidInitialFreeQuota(data) {
@@ -274,8 +277,8 @@ service cloud.firestore {
 
     // 4. Collection Rules
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isModerator());
+      allow list: if isAdmin() || isModerator();
       allow create: if isVerified() &&
         isValidId(userId) &&
         isOwner(userId) &&
@@ -295,6 +298,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
+          (isModerator() &&
+            incoming().status in ['active', 'blocked'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'privacyAllowHistory', 'updatedAt'])) ||
           (isOwner(userId) && existing().status == 'active' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['dailyUsed', 'monthlyUsed', 'updatedAt']) &&
@@ -455,8 +461,8 @@ service cloud.firestore {
     }
 
     match /support_tickets/{ticketId} {
-      allow get: if isValidId(ticketId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow get: if isValidId(ticketId) && (isAdmin() || isModerator() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || isModerator() || (isSignedIn() && existing().userId == request.auth.uid);
       allow create: if isVerified() &&
         isValidId(ticketId) &&
         isValidSupportTicket(incoming()) &&
@@ -465,7 +471,10 @@ service cloud.firestore {
         !('adminNote' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isAdmin() &&
+      allow update: if (isAdmin() || (
+        isModerator() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])
+      )) &&
         isValidId(ticketId) &&
         isValidSupportTicket(incoming()) &&
         incoming().userId == existing().userId &&

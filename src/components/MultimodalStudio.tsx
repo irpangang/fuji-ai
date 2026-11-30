@@ -121,12 +121,6 @@ export function MultimodalStudio({
     if (userProfile.status === 'blocked') {
       throw new Error('Akun Anda sedang diblokir oleh administrator.');
     }
-    if (userProfile.dailyUsed >= userProfile.dailyLimit) {
-      throw new Error('Kuota harian Anda telah habis.');
-    }
-    if (userProfile.monthlyUsed >= userProfile.monthlyLimit) {
-      throw new Error('Kuota bulanan Anda telah habis.');
-    }
   };
 
   const handleAnalyzeDocument = async (e: React.FormEvent) => {

@@ -11,3 +11,7 @@ coverage/
 # Local backups
 *.backup
 *.backup-*
+
+# Firebase private credentials
+secrets/
+*-service-account.json

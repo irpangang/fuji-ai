@@ -57,13 +57,21 @@ if (!firebaseProjectId) {
   }
 }
 
-// Initialize Firebase Admin safely: use validated service account cert when valid, otherwise fall back to projectId-only init (sufficient for verifyIdToken)
+// Initialize Firebase Admin: legacy .env first, JSON as additional fallback
 const rawClientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim() || '';
 const parsedKey = parseServiceAccountPrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 const firebaseClientEmail = rawClientEmail || parsedKey?.clientEmail || '';
 
+const serviceAccountPath = path.resolve(
+  process.cwd(),
+  'secrets/firebase-service-account.json'
+);
+
 if (firebaseProjectId) {
   if (!getApps().length) {
+    let initialized = false;
+
+    // Preserve existing .env credentials as primary
     if (firebaseClientEmail && parsedKey) {
       try {
         initializeApp({
@@ -74,20 +82,40 @@ if (firebaseProjectId) {
           }),
           projectId: firebaseProjectId,
         });
+        initialized = true;
+        console.log('[Firebase Admin] Existing .env credentials loaded.');
       } catch (err) {
-        console.warn(
-          '[Firebase Admin] Credential cert gagal dimuat, beralih ke inisialisasi projectId:',
-          err instanceof Error ? err.message : String(err)
-        );
-        initializeApp({ projectId: firebaseProjectId });
+        console.warn('[Firebase Admin] .env credentials failed; trying JSON fallback.');
       }
-    } else {
-      if (process.env.FIREBASE_PRIVATE_KEY?.trim()) {
-        console.warn(
-          '[Firebase Admin] FIREBASE_PRIVATE_KEY tidak valid atau belum lengkap; menggunakan mode verifikasi token projectId.'
-        );
+    }
+
+    // Use service account JSON as additional fallback
+    if (!initialized && fs.existsSync(serviceAccountPath)) {
+      const serviceAccount = JSON.parse(
+        fs.readFileSync(serviceAccountPath, 'utf8')
+      );
+
+      if (serviceAccount.project_id !== firebaseProjectId) {
+        throw new Error('Firebase service account project ID mismatch');
       }
+
+      initializeApp({
+        credential: cert({
+          projectId: serviceAccount.project_id,
+          clientEmail: serviceAccount.client_email,
+          privateKey: serviceAccount.private_key,
+        }),
+        projectId: firebaseProjectId,
+      });
+
+      initialized = true;
+      console.log('[Firebase Admin] JSON fallback credentials loaded.');
+    }
+
+    // Preserve the original projectId-only fallback
+    if (!initialized) {
       initializeApp({ projectId: firebaseProjectId });
+      console.warn('[Firebase Admin] Initialized with project ID only.');
     }
   } else {
     getApp();
@@ -1235,6 +1263,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const disableHmr = process.env.DISABLE_HMR === 'true';
     viteServer = await createViteServer({
+      configLoader: 'native',
       server: {
         middlewareMode: true,
         allowedHosts: true,

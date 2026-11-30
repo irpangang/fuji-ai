@@ -11,3 +11,4 @@ Aplikasi AI FUJI AI yang dibuat menggunakan Google AI Studio.
 
 3. Jalankan:
    npm run dev
+Production deployment uses npm.
